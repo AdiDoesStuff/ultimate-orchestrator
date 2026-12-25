@@ -1,0 +1,14 @@
+set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+
+default:
+    @just --list
+
+# Verification gate
+verify:
+    uv run ruff check .
+    uv run ruff format --check .
+    uv run pytest
+
+# Copy local handoff template if missing
+init-handoff:
+    @if (-not (Test-Path HANDOFF.md)) { Copy-Item HANDOFF.example.md HANDOFF.md; Write-Host 'Created HANDOFF.md' } else { Write-Host 'HANDOFF.md already exists' }
