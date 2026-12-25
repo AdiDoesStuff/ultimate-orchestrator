@@ -73,7 +73,13 @@ if ($RequestedMode -eq "auto" -and $IssueCheckSucceeded) {
         Write-Host "[SAFETY DOWNGRADE] Safety check failed for #$Id; failing closed to 'gated'." -ForegroundColor Red
     } else {
         try {
-            $ParsedReasons = @($SafetyOutput | ConvertFrom-Json)
+            $RawReasons = $SafetyOutput | ConvertFrom-Json
+            $ParsedReasons = @()
+            foreach ($Reason in $RawReasons) {
+                if (-not [string]::IsNullOrWhiteSpace([string]$Reason)) {
+                    $ParsedReasons += [string]$Reason
+                }
+            }
             if ($ParsedReasons.Count -gt 0) {
                 $DowngradeReasons = $ParsedReasons
                 $EffectiveMode = "gated"
