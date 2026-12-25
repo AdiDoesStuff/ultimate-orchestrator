@@ -5,10 +5,25 @@ param(
     [ValidateSet("guided", "gated", "auto")]
     [string]$Mode = "gated",
 
-    [switch]$SkipIssueCheck
+    [switch]$SkipIssueCheck,
+
+    [switch]$ResetHerdr
 )
 
 $ErrorActionPreference = "Stop"
+
+# 0. Always stop the Herdr server first (-ResetHerdr is now redundant)
+if ($env:HERDR_ENV -eq "1") {
+    # Stopping the server from inside a Herdr pane would kill this script too
+    Write-Host "[error] Run this from a normal terminal, not from inside Herdr." -ForegroundColor Red
+    exit 1
+}
+Write-Host "[info] Stopping Herdr server..." -ForegroundColor Yellow
+$ErrorActionPreference = "Continue"   # "no server running" is fine, not fatal
+herdr server stop *> $null
+$ErrorActionPreference = "Stop"
+Start-Sleep -Seconds 2
+
 $RequestedMode = $Mode.ToLower()
 $EffectiveMode = $RequestedMode
 $Downgraded = $false
@@ -181,4 +196,102 @@ if ($EffectiveMode -eq "auto") {
     Write-Host "[next] Auto mode requires a sandbox. Launch Antigravity CLI inside its native Windows sandbox." -ForegroundColor Yellow
 } else {
     Write-Host "[next] Open '$WorktreePath' inside herdr and start your driver agent in '$EffectiveMode' mode." -ForegroundColor Cyan
+}
+
+# 8. Open Worktree in Herdr, Split Panes, & Launch Agents
+
+$ErrorActionPreference = "Continue"   # handle herdr failures by exit code
+
+function Start-HerdrIfNeeded {
+    herdr workspace list *> $null
+    if ($LASTEXITCODE -eq 0) { return }
+    Start-Process herdr -ArgumentList "server" -WindowStyle Hidden
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 500
+        herdr workspace list *> $null
+        if ($LASTEXITCODE -eq 0) { return }
+    }
+    Write-Host "[warn] herdr server did not start within 10s." -ForegroundColor Yellow
+}
+
+# Runs a herdr command and returns the .result object, or $null on failure.
+# stderr is kept out of the JSON so a warning line can't break parsing.
+function Invoke-HerdrJson {
+    param([string[]]$Arguments)
+
+    $All = & herdr @Arguments 2>&1
+    $Code = $LASTEXITCODE
+    if ($Code -ne 0) {
+        Write-Host "[warn] 'herdr $($Arguments -join ' ')' failed (exit $Code): $($All | Out-String)" -ForegroundColor Red
+        return $null
+    }
+    $StdOut = $All | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | Out-String
+    try {
+        return ($StdOut | ConvertFrom-Json).result
+    } catch {
+        Write-Host "[warn] Could not parse output of 'herdr $($Arguments -join ' ')': $StdOut" -ForegroundColor Red
+        return $null
+    }
+}
+
+function Start-AgentInPane {
+    param($Pane, [string]$Command)
+
+    # Never type into a pane that already has an agent running
+    if ($Pane.agent) {
+        Write-Host "[info] $($Pane.pane_id) already runs '$($Pane.agent)'; leaving it alone." -ForegroundColor Cyan
+        return
+    }
+
+    # Wait (up to 15s) for a shell prompt ending in '>'; try anyway on timeout
+    herdr pane wait-output $Pane.pane_id --regex '>\s*$' --timeout 15000 *> $null
+
+    herdr pane run $Pane.pane_id $Command | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[warn] Failed to launch '$Command' in $($Pane.pane_id)" -ForegroundColor Yellow
+    } else {
+        Write-Host "[info] Sent '$Command' to $($Pane.pane_id)" -ForegroundColor Cyan
+    }
+}
+
+Start-HerdrIfNeeded
+
+$Open = Invoke-HerdrJson @("worktree", "open", "--cwd", $RepoRoot, "--branch", $BranchName, "--label", "task-$Id", "--focus")
+
+if ($Open) {
+    $WorkspaceId = $Open.workspace.workspace_id
+    $List = Invoke-HerdrJson @("pane", "list", "--workspace", $WorkspaceId)
+    $Panes = @($List.panes | Where-Object { $_ })
+
+    # Pane 1 = the root pane (fall back to the first pane listed)
+    $First = $Panes | Where-Object { $_.pane_id -eq $Open.root_pane.pane_id } | Select-Object -First 1
+    if (-not $First) { $First = $Panes | Select-Object -First 1 }
+
+    if (-not $First) {
+        Write-Host "[warn] No panes found in workspace $WorkspaceId." -ForegroundColor Red
+    } else {
+        # Pane 2 = an existing neighbour in the same tab, otherwise split one
+        $Second = $Panes |
+            Where-Object { $_.tab_id -eq $First.tab_id -and $_.pane_id -ne $First.pane_id } |
+            Select-Object -First 1
+
+        if (-not $Second) {
+            $Split = Invoke-HerdrJson @("pane", "split", $First.pane_id, "--direction", "right", "--cwd", $WorktreePath, "--no-focus")
+            $Second = $Split.pane
+        }
+
+        # On Windows, npm installs opencode as a shim; call the .cmd one explicitly
+        $OpenCodeCmd = if (Get-Command "opencode.cmd" -ErrorAction SilentlyContinue) { "opencode.cmd" } else { "opencode" }
+
+        Start-AgentInPane -Pane $First -Command "agy"
+
+        if ($Second) {
+            Start-AgentInPane -Pane $Second -Command $OpenCodeCmd
+        }
+    }
+}
+
+# Attach to Herdr directly in this terminal
+if ($env:HERDR_ENV -ne "1") {
+    herdr
 }
