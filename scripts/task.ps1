@@ -14,11 +14,22 @@ $EffectiveMode = $RequestedMode
 $Downgraded = $false
 $DowngradeReasons = @()
 
-# 1. Validate & Safety Downgrade Check via GitHub CLI
+# 1. Validate & Safety Downgrade Check via GitHub CLI + src/safety.py
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
 $IssueTitle = "Task $Id"
-$IssueText = ""
+$IssueBody = ""
+$LabelNames = @()
+$IssueCheckSucceeded = $false
 
-if (-not $SkipIssueCheck) {
+if ($SkipIssueCheck) {
+    Write-Host "[warn] -SkipIssueCheck specified. Skipping GitHub issue lookup." -ForegroundColor Yellow
+    if ($RequestedMode -eq "auto") {
+        $DowngradeReasons += "issue check skipped (fail-closed)"
+        $EffectiveMode = "gated"
+        $Downgraded = $true
+        Write-Host "[SAFETY DOWNGRADE] -SkipIssueCheck used with 'auto' mode; failing closed to 'gated'." -ForegroundColor Red
+    }
+} else {
     $PrevEAP = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     $IssueJson = gh issue view $Id --json title,body,labels 2>$null
@@ -27,34 +38,61 @@ if (-not $SkipIssueCheck) {
 
     if ($GhExit -ne 0 -or [string]::IsNullOrWhiteSpace($IssueJson)) {
         Write-Host "[warn] Issue #$Id not found via 'gh issue view'. Proceeding with local dry-run defaults." -ForegroundColor Yellow
+        if ($RequestedMode -eq "auto") {
+            $DowngradeReasons += "gh issue check failed (fail-closed)"
+            $EffectiveMode = "gated"
+            $Downgraded = $true
+            Write-Host "[SAFETY DOWNGRADE] 'gh issue view' failed for #$Id in 'auto' mode; failing closed to 'gated'." -ForegroundColor Red
+        }
     } else {
         $Issue = $IssueJson | ConvertFrom-Json
-        $IssueTitle = $Issue.title
-        $LabelNames = ($Issue.labels | ForEach-Object { $_.name }) -join " "
-        $IssueText = "$($Issue.title) $($Issue.body) $LabelNames"
+        $IssueTitle = [string]$Issue.title
+        $IssueBody = [string]$Issue.body
+        $LabelNames = @($Issue.labels | ForEach-Object { [string]$_.name })
+        $IssueCheckSucceeded = $true
     }
-} 
-
-$SafetyPatterns = @{
-    "auth/session/crypto" = '\b(auth|authentication|oauth|jwt|session|crypto|cryptographic)\b'
-    "secrets/credentials" = '\b(secret|secrets|api[_\s-]?key|token|credential|password|\.env)\b'
-    "data deletion/db"    = '\b(delete|deletion|drop\s+table|migration|truncate)\b'
-    "dependencies"        = '\b(dep|deps|dependency|dependencies|lockfile|pyproject\.toml|package\.json)\b'
-    "CI/workflows"        = '\b(ci|cd|workflow|github\s+actions|ruleset)\b'
 }
 
-if ($RequestedMode -eq "auto" -and $IssueText) {
-    foreach ($Category in $SafetyPatterns.Keys) {
-        if ($IssueText -match $SafetyPatterns[$Category]) {
-            $DowngradeReasons += $Category
-        }
-    }
+if ($RequestedMode -eq "auto" -and $IssueCheckSucceeded) {
+    $SafetyPayload = @{
+        title  = $IssueTitle
+        body   = $IssueBody
+        labels = $LabelNames
+    } | ConvertTo-Json -Depth 4 -Compress
 
-    if ($DowngradeReasons.Count -gt 0) {
+    $PrevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $SafetyOutput = $SafetyPayload | uv run --project $ProjectRoot python -m src.safety 2>$null
+    $SafetyExit = $LASTEXITCODE
+    $ErrorActionPreference = $PrevEAP
+
+    if ($SafetyExit -ne 0 -or [string]::IsNullOrWhiteSpace($SafetyOutput)) {
+        $DowngradeReasons += "safety check error (fail-closed)"
         $EffectiveMode = "gated"
         $Downgraded = $true
-        Write-Host "[SAFETY DOWNGRADE] Issue #$Id matched: $($DowngradeReasons -join ', ')" -ForegroundColor Red
-        Write-Host "[SAFETY DOWNGRADE] Forcing execution mode from 'auto' to 'gated'." -ForegroundColor Red
+        Write-Host "[SAFETY DOWNGRADE] Safety check failed for #$Id; failing closed to 'gated'." -ForegroundColor Red
+    } else {
+        try {
+            $RawReasons = $SafetyOutput | ConvertFrom-Json
+            $ParsedReasons = @()
+            foreach ($Reason in $RawReasons) {
+                if (-not [string]::IsNullOrWhiteSpace([string]$Reason)) {
+                    $ParsedReasons += [string]$Reason
+                }
+            }
+            if ($ParsedReasons.Count -gt 0) {
+                $DowngradeReasons = $ParsedReasons
+                $EffectiveMode = "gated"
+                $Downgraded = $true
+                Write-Host "[SAFETY DOWNGRADE] Issue #$Id matched: $($DowngradeReasons -join ', ')" -ForegroundColor Red
+                Write-Host "[SAFETY DOWNGRADE] Forcing execution mode from 'auto' to 'gated'." -ForegroundColor Red
+            }
+        } catch {
+            $DowngradeReasons += "safety check parse error (fail-closed)"
+            $EffectiveMode = "gated"
+            $Downgraded = $true
+            Write-Host "[SAFETY DOWNGRADE] Could not parse safety check output for #$Id; failing closed to 'gated'." -ForegroundColor Red
+        }
     }
 }
 
