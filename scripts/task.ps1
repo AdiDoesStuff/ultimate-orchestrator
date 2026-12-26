@@ -162,6 +162,18 @@ if (-not (Test-Path $VenvDir)) {
     }
 }
 
+# 5b. Pre-trust this worktree for agy
+$AgySettings = Join-Path $HOME ".gemini\antigravity-cli\settings.json"
+if (Test-Path $AgySettings) {
+    $Cfg = Get-Content $AgySettings -Raw -Encoding UTF8 | ConvertFrom-Json
+    $Trusted = @($Cfg.trustedWorkspaces | Where-Object { $_ })
+    if ($Trusted -notcontains $WorktreePath) {
+        $Cfg | Add-Member -NotePropertyName trustedWorkspaces -NotePropertyValue @($Trusted + $WorktreePath) -Force
+        # WriteAllText avoids the BOM that PowerShell 5.1 adds
+        [IO.File]::WriteAllText($AgySettings, ($Cfg | ConvertTo-Json -Depth 20))
+    }
+}
+
 # 6. Record Stage & Metadata in .task-state.json
 $StateFile = Join-Path $WorktreePath ".task-state.json"
 $State = [ordered]@{
@@ -291,14 +303,25 @@ if ($Open) {
     }
 }
 
+if ($env:HERDR_ENV -ne "1") { Start-Process herdr }   # opens in its own window
+
 # 9. Dispatch the gated prompt once both agents are ready
 function Wait-AgentReady {
-    param([string]$PaneId)
-    $Deadline = (Get-Date).AddSeconds(90)
+    param([string]$PaneId, [int]$TimeoutSec = 180)
+    $Deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $Warned = $false
     while ((Get-Date) -lt $Deadline) {
-        herdr agent wait $PaneId --until idle --until done --timeout 2000 *> $null
-        if ($LASTEXITCODE -eq 0) { return $true }
-        Start-Sleep -Seconds 1
+        $Status = $null
+        $Raw = herdr agent get $PaneId 2>$null
+        if ($LASTEXITCODE -eq 0) { $Status = ($Raw | Out-String | ConvertFrom-Json).result.agent.agent_status }
+        $Asking = (herdr pane read $PaneId --source visible 2>$null | Out-String) -match "Do you trust"
+
+        if ($Status -in "idle", "done" -and -not $Asking) { return $true }
+        if (($Status -eq "blocked" -or $Asking) -and -not $Warned) {
+            Write-Host "[action] $PaneId is asking something. Answer it in the Herdr window." -ForegroundColor Yellow
+            $Warned = $true
+        }
+        Start-Sleep -Seconds 2
     }
     return $false
 }
@@ -319,8 +342,4 @@ if ($EffectiveMode -eq "gated") {
             Write-Host "[warn] Failed to send the prompt." -ForegroundColor Red
         }
     }
-}
-# Attach to Herdr directly in this terminal
-if ($env:HERDR_ENV -ne "1") {
-    herdr
 }
