@@ -11,8 +11,9 @@ You are the driver (Pane 1). OpenCode is in pane {{PANE2_ID}}. Follow AGENTS.md.
 ## 2. Build
 - Delegate to OpenCode whenever a task is separable (own files, clear check). Size doesn't matter.
 - Every delegation states: goal, worktree path, branch, allowed files, forbidden files, targeted check, "do not commit, stash, checkout or reset".
-- While both of you are editing, run only targeted checks.
-- Wait for OpenCode to report. Don't review its code yet, but confirm with `git status` that it stayed in its files.
+- Do NOT sit idle waiting on OpenCode. After dispatching a task (non-blocking), continue working on your own tasks in parallel as long as your files do not overlap with OpenCode's allowed files.
+- While both of you are editing, run only targeted checks on your own files.
+- Only wait for OpenCode once you have no remaining independent tasks (or need its output to continue). When it reports, don't review its code yet—just confirm with `git status` that it stayed in its files.
 - Never approve OpenCode's permission prompts. If it is blocked on one, tell me.
 - If OpenCode is unavailable or out of quota, do the task yourself.
 
