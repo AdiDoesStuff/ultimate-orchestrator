@@ -291,6 +291,35 @@ if ($Open) {
     }
 }
 
+# 9. Dispatch the gated prompt once both agents are ready
+function Wait-AgentReady {
+    param([string]$PaneId)
+    $Deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $Deadline) {
+        herdr agent wait $PaneId --until idle --until done --timeout 2000 *> $null
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+
+$PromptPath = Join-Path $WorktreePath "prompts\gated-run.md"
+if ($EffectiveMode -eq "gated") {
+    if (-not $IssueCheckSucceeded) {
+        Write-Host "[warn] Issue not verified; prompt not sent." -ForegroundColor Yellow
+    } elseif (-not (Test-Path $PromptPath)) {
+        Write-Host "[warn] $PromptPath missing; prompt not sent." -ForegroundColor Yellow
+    } elseif (-not $First -or -not $Second) {
+        Write-Host "[warn] Panes not set up; prompt not sent." -ForegroundColor Yellow
+    } elseif (-not (Wait-AgentReady $First.pane_id) -or -not (Wait-AgentReady $Second.pane_id)) {
+        Write-Host "[warn] Agents not ready after waiting; prompt not sent." -ForegroundColor Yellow
+    } else {
+        herdr agent prompt $First.pane_id "/plan issue #$Id. Follow prompts/gated-run.md with ISSUE=$Id and PANE2_ID=$($Second.pane_id)."
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[warn] Failed to send the prompt." -ForegroundColor Red
+        }
+    }
+}
 # Attach to Herdr directly in this terminal
 if ($env:HERDR_ENV -ne "1") {
     herdr
