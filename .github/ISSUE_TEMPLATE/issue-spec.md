@@ -41,4 +41,3 @@ _1-3 sentences: desired outcome and context_
 
 ### Stop-Rule Budget
 - Max consecutive failures: 3
-- Time budget: 30 minutes
