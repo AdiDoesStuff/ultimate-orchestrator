@@ -19,6 +19,7 @@ Use Gated if the task touches any of these:
 - Persistent data deletion, schema drops or migrations
 - Project dependencies
 - CI/CD workflows or repository configuration
+- Ask before adding or swapping dependencies.
 
 ## Delegation
 - Only Pane 1 delegates. Pane 2 never delegates back.
@@ -33,6 +34,7 @@ Use Gated if the task touches any of these:
 - Never merge to `main`.
 - Run `just verify` before committing or reporting a job complete.
 - Update `HANDOFF.md` after every milestone and before halting.
+- Do not guess commands (use CONTEXT.md or ask).
 
 ## Stop Rules (Auto Mode)
 Halt if any of these happen:

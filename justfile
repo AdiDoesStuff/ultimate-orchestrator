@@ -5,9 +5,10 @@ default:
 
 # Verification gate
 verify:
-    uv run ruff check .
-    uv run ruff format --check .
-    uv run pytest
+    uv run python scripts/verify.py
+
+verify-all:
+    uv run python scripts/verify.py all
 
 task id mode="gated":
     powershell -ExecutionPolicy Bypass -File scripts/task.ps1 -Id "{{id}}" -Mode "{{mode}}"
