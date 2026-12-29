@@ -343,3 +343,12 @@ if ($EffectiveMode -eq "gated") {
         }
     }
 }
+
+$CodeCmd = if (Get-Command "code.cmd" -ErrorAction SilentlyContinue) { "code.cmd" }
+           elseif (Get-Command "code" -ErrorAction SilentlyContinue) { "code" }
+           else { $null }
+if ($CodeCmd) {
+    Start-Process -FilePath $CodeCmd -ArgumentList "`"$WorktreePath`""
+} else {
+    Write-Host "[warn] 'code' CLI not found on PATH; skipping editor launch." -ForegroundColor Yellow
+}
