@@ -21,10 +21,24 @@ Use Gated if the task touches any of these:
 - CI/CD workflows or repository configuration
 - Ask before adding or swapping dependencies.
 
+## Skills
+Load the matching skill before editing or reviewing:
+- Bug or failing check -> `@systematic-debugging`
+- New behavior or bug fix -> `@test-driven-development`
+- Before reporting done -> `@verification-before-completion`
+- Handling Stage 5 review feedback -> `@receiving-code-review`
+- Frontend or UI work -> `@impeccable`
+- All code changes -> `@ponytail` (smallest change that fully solves it)
+
+Rules:
+- Pane 1 passes applicable `@skill-id` tags to Pane 2 in delegation prompts; Pane 2 loads them before editing or reviewing.
+- Skills never override `AGENTS.md`, `just verify`, stop rules, or reviewer read-only limits.
+- If a tagged skill is missing, note it in `HANDOFF.md` and continue under `AGENTS.md` and `CONTEXT.md`.
+
 ## Delegation
 - Only Pane 1 delegates. Pane 2 never delegates back.
 - Delegate only separate, worthwhile, strictly bounded tasks.
-- Every delegation states: goal, worktree directory, branch, files not to touch, and verification command.
+- Every delegation states: goal, worktree directory, branch, files not to touch, applicable `@skill-id` tags, and verification command.
 - Never approve the other agent's permission prompts or file changes.
 - Target herdr agents by pane ID from `herdr agent list`, not by agent name.
 - The reviewer is read-only. It comments and never edits.
